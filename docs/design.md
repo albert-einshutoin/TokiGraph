@@ -22,7 +22,7 @@
 
 **競合比較**　[E9 の実測](oss-study.md) で NetworkX と SQLite の訪問順・上限を補った比較用実装が各455要求で一致した。全経路の先頭だけを採ると有効451要求中145件で経路差が出る。両OSSは検査用途に採用。6負荷の中央値は両比較用実装の方が小さかったが、そちらは厳格な通信・型検査を省いている。v1 全体の代替としては採用せず、Swift を継続する。
 
-**Suisui への影響**　固定対象の [schema.json](../contracts/v1/schema.json)、[cases.json](../contracts/v1/cases.json)、[ProductWire.swift](../Sources/TokiGraph/ProductWire.swift)、[EvidenceQuery.swift](../Sources/TokiGraph/EvidenceQuery.swift)、[EvidenceQueryContract.swift](../Sources/TokiGraph/EvidenceQueryContract.swift) のうち、E10〜E16 では `EvidenceQuery.swift` だけを変更した。Suisui はカーネルと固定版の照合値を更新し、同じ入力で再検証する。従来の1回照会に新しい変換や依存は不要。分割と来歴照合の利用条件は下記の通り。ホストは引き続き、送信前の現在権限と出典値の選別、同一範囲・版・上限の照合、返却直前の再確認を担う。固定版の受入結果は統合先で別に記録する。
+**Suisui への影響**　固定対象の [schema.json](../contracts/v1/schema.json)、[cases.json](../contracts/v1/cases.json)、[ProductWire.swift](../Sources/TokiGraph/ProductWire.swift)、[EvidenceQuery.swift](../Sources/TokiGraph/EvidenceQuery.swift)、[EvidenceQueryContract.swift](../Sources/TokiGraph/EvidenceQueryContract.swift) のうち、E10〜E17 では `EvidenceQuery.swift` だけを変更した。Suisui はカーネルと固定版の照合値を更新し、同じ入力で再検証する。従来の1回照会に新しい変換や依存は不要。分割と来歴照合の利用条件は下記の通り。ホストは引き続き、送信前の現在権限と出典値の選別、同一範囲・版・上限の照合、返却直前の再確認を担う。固定版の受入結果は統合先で別に記録する。
 
 **検証用の応答境界**　[共通処理](../script/cli_io.py) は適合検査、ベンチマーク、E8 の CLI 検査で使う。要求書込みから応答の LF までを1回5秒に制限し、部分到着で締切を延長しない。LF を除く1 MiB 超過、途中のEOF、余分な出力、入れ子を含む重複キーを拒否する。異常時は直接起動した子を終了・回収する。[回帰試験](../script/test_cli_io.py)を完全検証に含める。5秒は検証側の設定で、ホストの期限や v1 の変更ではない。
 
@@ -35,6 +35,16 @@
 `required` は空白を除く印字可能ASCII 1〜256バイトのIDを完全一致で照合する。空配列、重複、不正IDは `invalid`。入力辺と同じ件数上限を設け、1,024件超は `limit`。1照会の出力は最大64経路なので、正当な65〜1,024件の要求は `false`。部分結果は合算しない。不正なグラフは通常の検証で拒否する。
 
 **ホストの責任**　業務・資料の役割・版を取り違えないIDを選び、利用直前に起点、範囲、版、権限を再確認する。異版に同じIDを付けた場合の誤一致や内容の不備は検出できない。受領、業務完了、再送の可否はホストが判断する。[E16 の試験と限界](roadmap.md#e16-必要資料の網羅性)を参照。
+
+### 台帳の現在版と再開
+
+**E17 で組込用に採用**　中断前の資料がすべて揃っていても、照合中に台帳の出典が変わることがある。再開時はホストが正本から独立に読み直した原本版を渡し、`try EvidenceQuery.covers(input, required: ids, currentRevision: ledgerRevision)` を使う。従来の2引数版は入力内の網羅性だけを確認する。
+
+追加した入口は既存の網羅性検査を通り、`input.sourceRevision` と `currentRevision` が大文字小文字を含め完全一致する場合だけ `true`。有効な版同士の不一致は `false`。両版に通常のID規則を適用し、形式違反は `invalid`。不一致でも必要ID・辺の一意性や期間の検証を省かない。v1 の通信に変更はない。
+
+**ホストの照合手順**　権限を再確認し、同じ起点・範囲・原本版の許可済みの辺だけで入力を作る。資料の割当や出典の差替えで原本版を更新し、異版の混在や出典を確認できない場合は確定しない。保存済みの版をそのまま現在版に渡すと更新を検出できない。版を取得できなければ処理を保留する。
+
+版の一致は権限や出典の保証にはならない。ホストは利用直前にも版と閲覧権限を照合し、撤回後の再付与を含めて権限世代が変わっていれば古い結果を破棄する。組込時の `Snapshot.check` で世代を、交換時の `verify` で許可済み入力に対する経路と出典の一致を検査できる。[差替えの反例と再検査](roadmap.md#e17-台帳の現在版と再開)を参照。
 
 ### 履歴の復元と経路の影響
 

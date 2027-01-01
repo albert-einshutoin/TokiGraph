@@ -265,6 +265,67 @@ final class EvidencePairTests: XCTestCase {
         XCTAssertThrowsError(try Q.covers(q, required: ["absent"])) { XCTAssertEqual($0 as? ProductFailure, .invalid) }
     }
 
+    func testCurrentRevisionRequiresFreshSourcesAndCompleteVisibleEvidence() throws {
+        let ids = ["A", "B"]
+        let saved = input([edge("p", "R", "T"), edge("a", "T", "A"), edge("b", "T", "B")])
+        XCTAssertTrue(try Q.covers(saved, required: ids))
+        XCTAssertFalse(try Q.covers(saved, required: ids, currentRevision: "r2"))
+        XCTAssertFalse(try Q.covers(saved, required: ids, currentRevision: "R1"))
+
+        var current = saved
+        current.sourceRevision = "r2"
+        current.edges[2].evidenceRef = "replacement"
+        XCTAssertFalse(try Q.covers(current, required: ids, currentRevision: "r1"))
+        XCTAssertTrue(try Q.covers(current, required: ids, currentRevision: "r2"))
+        XCTAssertFalse(try Q.covers(current, required: ["A", "C"], currentRevision: "r2"))
+        current.coverage = "unknown"
+        XCTAssertFalse(try Q.covers(current, required: ids, currentRevision: "r2"))
+        current.coverage = "complete"
+        current.edges[2].visible = false
+        XCTAssertFalse(try Q.covers(current, required: ids, currentRevision: "r2"))
+    }
+
+    func testCurrentRevisionDoesNotAuthorizeReusingSavedProofsOrAccess() throws {
+        let saved = input([edge("p", "R", "T"), edge("a", "T", "A")])
+        let reply = try Q.evaluate(saved)
+        var fresh = saved
+        fresh.edges[1].evidenceRef = "different"
+        // The host mistakenly reused the same source revision. Check the actual reply too.
+        XCTAssertTrue(try Q.covers(fresh, required: ["A"], currentRevision: fixed.sourceRevision))
+        XCTAssertThrowsError(try Q.verify(reply, for: fresh)) {
+            XCTAssertEqual($0 as? ProductFailure, .denied)
+        }
+        let regrant = Q.Snapshot(scopeRef: "s", workId: "w", revision: "r",
+                                 sourceRevision: "r1", accessRevision: "acl2", startId: "R")
+        XCTAssertThrowsError(try fixed.check(regrant)) {
+            XCTAssertEqual($0 as? ProductFailure, .denied)
+        }
+    }
+
+    func testCurrentRevisionValidatesBothVersionsAndRejectsMalformedStaleInputs() throws {
+        var q = input([edge("p", "R", "T"), edge("a", "T", "A")])
+        for revision in ["", "r 2", "版", String(repeating: "r", count: 257)] {
+            XCTAssertThrowsError(try Q.covers(q, required: ["A"], currentRevision: revision)) {
+                XCTAssertEqual($0 as? ProductFailure, .invalid)
+            }
+        }
+        let longest = String(repeating: "r", count: 256)
+        q.sourceRevision = longest
+        XCTAssertTrue(try Q.covers(q, required: ["A"], currentRevision: longest))
+        XCTAssertThrowsError(try Q.covers(q, required: [], currentRevision: "r2")) {
+            XCTAssertEqual($0 as? ProductFailure, .invalid)
+        }
+        q.sourceRevision = ""
+        XCTAssertThrowsError(try Q.covers(q, required: ["A"], currentRevision: "r2")) {
+            XCTAssertEqual($0 as? ProductFailure, .invalid)
+        }
+        q.sourceRevision = "r1"
+        q.edges.append(q.edges[0])
+        XCTAssertThrowsError(try Q.covers(q, required: ["A"], currentRevision: "r2")) {
+            XCTAssertEqual($0 as? ProductFailure, .invalid)
+        }
+    }
+
     func testConformanceInBothPositions() throws {
         struct Fixture: Decodable {
             let name: String
