@@ -22,9 +22,31 @@
 
 **競合比較**　[E9 の実測](oss-study.md) で NetworkX と SQLite の訪問順・上限を補った比較用実装が各455要求で一致した。全経路の先頭だけを採ると有効451要求中145件で経路差が出る。両OSSは検査用途に採用。6負荷の中央値は両比較用実装の方が小さかったが、そちらは厳格な通信・型検査を省いている。v1 全体の代替としては採用せず、Swift を継続する。
 
-**Suisui への影響**　固定対象の [schema.json](../contracts/v1/schema.json)、[cases.json](../contracts/v1/cases.json)、[ProductWire.swift](../Sources/TokiGraph/ProductWire.swift)、[EvidenceQuery.swift](../Sources/TokiGraph/EvidenceQuery.swift)、[EvidenceQueryContract.swift](../Sources/TokiGraph/EvidenceQueryContract.swift) のうち、E10〜E17 では `EvidenceQuery.swift` だけを変更した。Suisui はカーネルと固定版の照合値を更新し、同じ入力で再検証する。従来の1回照会に新しい変換や依存は不要。分割と来歴照合の利用条件は下記の通り。ホストは引き続き、送信前の現在権限と出典値の選別、同一範囲・版・上限の照合、返却直前の再確認を担う。固定版の受入結果は統合先で別に記録する。
+**Suisui への影響**　固定対象の [schema.json](../contracts/v1/schema.json)、[cases.json](../contracts/v1/cases.json)、[ProductWire.swift](../Sources/TokiGraph/ProductWire.swift)、[EvidenceQuery.swift](../Sources/TokiGraph/EvidenceQuery.swift)、[EvidenceQueryContract.swift](../Sources/TokiGraph/EvidenceQueryContract.swift) のうち、E10〜E18 では `EvidenceQuery.swift` だけを変更した。Suisui はカーネルと固定版の照合値を更新し、同じ入力で再検証する。従来の1回照会に新しい変換や依存は不要。分割と来歴照合の利用条件は下記の通り。ホストは引き続き、送信前の現在権限と出典値の選別、同一範囲・版・上限の照合、返却直前の再確認を担う。固定版の受入結果は統合先で別に記録する。
 
 **検証用の応答境界**　[共通処理](../script/cli_io.py) は適合検査、ベンチマーク、E8 の CLI 検査で使う。要求書込みから応答の LF までを1回5秒に制限し、部分到着で締切を延長しない。LF を除く1 MiB 超過、途中のEOF、余分な出力、入れ子を含む重複キーを拒否する。異常時は直接起動した子を終了・回収する。[回帰試験](../script/test_cli_io.py)を完全検証に含める。5秒は検証側の設定で、ホストの期限や v1 の変更ではない。
+
+### 判断の置換と失効の影響
+
+**E18、組込用に採用**　[Cookout の部分置換と Skills の試行案を照合した結果](decision-study.md)、判断のIDと版を組にし、置換と依存を別の関係として扱う。例えば B が A を置き換え、C が A に依存するとき、A の失効で再点検するのは C。B も A に依存していれば B も再点検する。表示順、最新時刻、同名、既読、異議がなかったことからは関係を推定しない。
+
+| 優先度 | 採否と理由 |
+| --- | --- |
+| P0 記録・検索・再利用、状態の分離、重複防止 | **版を指定した検索と候補抽出を採用**。合流で同じ判断版を二重計上しない。ホストが判断と根拠を保存し、既読・対応・判断・承認・実行・完結を独立に管理する。候補が同じでも同一の質問や起床とは限らないので、配送の重複防止はホストに残す。 |
+| P1 失効、本人判断の集約、停滞時の再通知 | **明示された依存の逆引きを採用**。無関係な版を巻き込まず、並行する後継は全て返す。分岐や探索失敗で本人への質問を自動生成しない。ホストが再観測を先に行い、本人の判断が必要な事項だけを集約する。経過時間や再通知は時計を持つホストが扱う。 |
+| P2 再質問・再利用・誤適用・介入時間 | **単体では候補と再点検範囲の正しさを測る**。実際の採用、再質問、適用結果、人の作業時間はグラフから分からない。統合先で観測し、欠測は欠測のまま残す。 |
+
+**組込例**　[EvidenceQuery.swift](../Sources/TokiGraph/EvidenceQuery.swift) 内の `DecisionVersion(id:version:)` が不変の判断版を表す。`DecisionRecord(key:supersedes:dependsOn:visible:)` の両配列はそれぞれ旧版、依存元の厳密な版を指す。ホストが現在の権限と指定された有効時・観測時で選別し、根拠を検証した明示的な関係だけを渡す。部分置換はホストが独立に置換できる範囲ごとにIDを分ける。範囲を確定できなければ `complete: false` とする。
+
+```swift
+let impact = try EvidenceQuery.decisionImpact(
+    of: retired, in: records, sourceRevision: graphRevision, complete: isComplete,
+    maxEdges: 1024, snapshot: authorized, currentSnapshot: readCurrentSnapshot)
+```
+
+- `replacements` は起点を除く置換経路の末端すべて。`affected` は失効元から依存を逆引きした直接・間接の判断版すべて。両方ともID・版の順で一度ずつ返す。`soleUnaffectedReplacement` は末端が1件かつ再点検対象外のときだけ値を持つ。ほかの失効理由や業務への適用可否はホストが確認する。
+- `snapshot.startId` を起点IDに、`sourceRevision` を判断版・関係・出典を固定する原本版に照合する。起点の版もホストが認可する。読取りの前後で権限世代・起点・範囲・版を再確認し、撤回後の再付与や更新で旧結果を出さない。不可視の判断や関係を送信せず、許可範囲で網羅性が不明なら完全と宣言しない。
+- 入力上限は1,024判断版・4,096参照。`maxEdges`（1〜4,096）は索引化する可視範囲全体の参照数の上限。超過は `limit`。関連する循環、欠落、不可視の参照先、網羅性不足は一律 `uncertain` で、部分回答や不可視IDは返さない。参照なしの完全な起点と区別する。不正ID・可視版の重複・同種の重複参照は `invalid`。
 
 ### 必要資料の網羅性
 

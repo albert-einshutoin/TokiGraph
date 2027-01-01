@@ -116,6 +116,97 @@ enum EvidenceQuery: ProductKernel {
         }
     }
 
+    struct DecisionVersion: Hashable {
+        let id, version: String
+
+        fileprivate func validate() throws {
+            try ProductWire.require(ProductWire.identifier(id) && ProductWire.identifier(version))
+        }
+    }
+
+    struct DecisionRecord {
+        let key: DecisionVersion
+        let supersedes, dependsOn: [DecisionVersion]
+        let visible: Bool
+    }
+
+    struct DecisionImpact: Equatable {
+        let replacements, affected: [DecisionVersion]
+
+        // A structural candidate only. Never resolve a fork by discarding an affected head.
+        var soleUnaffectedReplacement: DecisionVersion? {
+            guard replacements.count == 1, let only = replacements.first, !affected.contains(only) else {
+                return nil
+            }
+            return only
+        }
+    }
+
+    // The host supplies one authorized cut of explicit, versioned links. Replacement is
+    // not dependency: retiring an old decision need not invalidate its successor.
+    static func decisionImpact(of origin: DecisionVersion, in records: [DecisionRecord],
+                               sourceRevision: String, complete: Bool, maxEdges: Int,
+                               snapshot: Snapshot, currentSnapshot: () throws -> Snapshot) throws -> DecisionImpact {
+        try snapshot.validate()
+        try origin.validate()
+        try ProductWire.require(ProductWire.identifier(sourceRevision))
+        guard origin.id == snapshot.startId else { throw ProductFailure.denied }
+        guard sourceRevision == snapshot.sourceRevision else { throw ProductFailure.stale }
+        return try snapshot.read(currentSnapshot) {
+            guard complete else { throw ProductFailure.uncertain }
+            try ProductWire.bound(records.count <= 1024 && (1...4096).contains(maxEdges))
+            var newer: [DecisionVersion: [DecisionVersion]] = [:]
+            var dependents: [DecisionVersion: [DecisionVersion]] = [:]
+            var pending: [DecisionVersion: Int] = [:]
+            var capacity = 4096
+            var budget = maxEdges
+            for row in records {
+                try ProductWire.bound(row.supersedes.count <= capacity)
+                capacity -= row.supersedes.count
+                try ProductWire.bound(row.dependsOn.count <= capacity)
+                capacity -= row.dependsOn.count
+                try row.key.validate()
+                for parents in [row.supersedes, row.dependsOn] {
+                    for parent in parents { try parent.validate() }
+                    try ProductWire.require(Set(parents).count == parents.count)
+                }
+                guard row.visible else { continue }
+                let count = row.supersedes.count + row.dependsOn.count
+                try ProductWire.bound(count <= budget)
+                budget -= count
+                try ProductWire.require(pending[row.key] == nil)
+                pending[row.key] = count
+                for parent in row.supersedes { newer[parent, default: []].append(row.key) }
+                for parent in row.dependsOn { dependents[parent, default: []].append(row.key) }
+            }
+
+            // Only nodes with a complete, acyclic ancestry drain to zero. An unresolved
+            // component elsewhere must not silence a valid branch or select a winner.
+            var ready = pending.compactMap { $0.value == 0 ? $0.key : nil }
+            while let key = ready.popLast() {
+                for child in (newer[key] ?? []) + (dependents[key] ?? []) {
+                    pending[child, default: 0] -= 1
+                    if pending[child] == 0 { ready.append(child) }
+                }
+            }
+
+            func descendants(_ links: [DecisionVersion: [DecisionVersion]], leavesOnly: Bool) throws -> [DecisionVersion] {
+                var seen: Set<DecisionVersion> = [origin]
+                var stack = [origin]
+                var result: [DecisionVersion] = []
+                while let key = stack.popLast() {
+                    guard pending[key] == 0 else { throw ProductFailure.uncertain }
+                    if key != origin && (!leavesOnly || links[key] == nil) { result.append(key) }
+                    for child in links[key] ?? [] where seen.insert(child).inserted { stack.append(child) }
+                }
+                return result.sorted { ($0.id, $0.version) < ($1.id, $1.version) }
+            }
+
+            return try DecisionImpact(replacements: descendants(newer, leavesOnly: true),
+                                      affected: descendants(dependents, leavesOnly: false))
+        }
+    }
+
     // Host-confirmed identities. A new observation of the same occurrence adds a path.
     struct Occurrence: Hashable {
         let causeId, versionId, occurrenceId: String
