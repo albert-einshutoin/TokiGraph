@@ -26,7 +26,16 @@ final class DecisionImpactTests: XCTestCase {
                              maxEdges: budget, snapshot: snapshot(), currentSnapshot: current ?? { self.snapshot() })
     }
 
-    private func rejects(_ reason: ProductFailure, _ call: @autoclosure () throws -> Q.DecisionImpact,
+    private let collection = Q.Snapshot(scopeRef: "s", workId: "w", revision: "work-1", sourceRevision: "r",
+                                        accessRevision: "g", startId: "collection")
+
+    private func rechecks(_ rows: [Row], invalid: Set<Key> = [], budget: Int = 8,
+                          complete: Bool = true, current: (() throws -> Q.Snapshot)? = nil) throws -> Set<Key> {
+        try Q.decisionRechecks(in: rows, invalid: invalid, sourceRevision: "r", complete: complete,
+                               maxEdges: budget, snapshot: collection, currentSnapshot: current ?? { self.collection })
+    }
+
+    private func rejects<T>(_ reason: ProductFailure, _ call: @autoclosure () throws -> T,
                          file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertThrowsError(try call(), file: file, line: line) {
             XCTAssertEqual($0 as? ProductFailure, reason, file: file, line: line)
@@ -116,5 +125,48 @@ final class DecisionImpactTests: XCTestCase {
         }
         XCTAssertEqual(try impact(rows.reversed(), budget: 1023).replacements, [rows[1023].key])
         rejects(.limit, try impact(rows, budget: 1022))
+    }
+
+    func testCycleOnOneBranchDoesNotHideExpiryOnAnother() throws {
+        let e = Key(id: "E", version: "1")
+        let rows = [row(a), row(b, uses: [a]), row(c, uses: [a, d]), row(d, uses: [c]), row(e)]
+        rejects(.uncertain, try impact(rows))
+        XCTAssertEqual(try rechecks(rows, budget: 4), [c, d])
+        XCTAssertEqual(try rechecks(rows.reversed(), invalid: [a], budget: 4), [a, b, c, d])
+        rejects(.limit, try rechecks(rows, invalid: [a], budget: 3))
+    }
+
+    func testExpiryFollowsDependenciesOnlyAndMatchesExactVersions() throws {
+        let rows = [row(a), row(a2, replaces: [a]), row(b, uses: [a]), row(c, uses: [b]),
+                    row(d, replaces: [b], uses: [a2])]
+        XCTAssertEqual(try rechecks(rows), [])
+        XCTAssertEqual(try rechecks(rows, invalid: [a]), [a, b, c])
+        XCTAssertEqual(try rechecks(rows, invalid: [a2]), [a2, d])
+        XCTAssertEqual(try rechecks(rows, invalid: [a, b, a2]), [a, a2, b, c, d])
+    }
+
+    func testAbsentAndInvisibleParentsBlockChildrenWithoutRevealingNewKeys() throws {
+        let rows = [row(a2), row(b, replaces: [a]), row(c, uses: [b]), row(d, uses: [a])]
+        for input in [rows, rows + [row(a, uses: [a2], visible: false)]] {
+            XCTAssertEqual(try rechecks(input, budget: 3), [b, c, d])
+            XCTAssertEqual(try rechecks(input, invalid: [a], budget: 3), [a, b, c, d])
+        }
+        XCTAssertEqual(try rechecks([], invalid: [a]), [a])
+        XCTAssertEqual(try rechecks([row(a, replaces: [b]), row(b, uses: [a]), row(c, replaces: [b])]),
+                       [a, b, c])
+    }
+
+    func testBatchBindsTheCollectionAndRechecksAuthorityOnReturn() {
+        rejects(.uncertain, try rechecks([row(a)], complete: false))
+        rejects(.invalid, try rechecks([], invalid: [Key(id: "A", version: "")]))
+        rejects(.limit, try rechecks([], invalid: Set((0...1024).map { Key(id: "A", version: String($0)) })))
+        rejects(.denied, try rechecks([row(a)], current: { self.snapshot() }))
+        var reads = 0
+        rejects(.stale, try rechecks([row(a)], invalid: [a], current: {
+            reads += 1
+            return reads == 1 ? self.collection : Q.Snapshot(scopeRef: "s", workId: "w", revision: "work-1",
+                sourceRevision: "new", accessRevision: "g", startId: "collection")
+        }))
+        XCTAssertEqual(reads, 2)
     }
 }

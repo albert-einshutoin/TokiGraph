@@ -10,6 +10,8 @@ struct DecisionProbe {
         }
         let snapshot = Q.Snapshot(scopeRef: "s", workId: "w", revision: "1",
                                   sourceRevision: "r", accessRevision: "a", startId: "A")
+        let collection = Q.Snapshot(scopeRef: "s", workId: "w", revision: "1",
+                                    sourceRevision: "r", accessRevision: "a", startId: "collection")
         while let line = readLine() {
             let edges = try JSONDecoder().decode([[Int]].self, from: Data(line.utf8))
             guard edges.count <= 6, edges.allSatisfy({
@@ -31,6 +33,14 @@ struct DecisionProbe {
             } catch ProductFailure.uncertain {
                 print("null")
             }
+            var batches: [[String]] = []
+            for mask in 0..<(1 << keys.count) {
+                let invalid = Set(keys.indices.filter { mask & (1 << $0) != 0 }.map { keys[$0] })
+                let held = try Q.decisionRechecks(in: records, invalid: invalid, sourceRevision: "r",
+                    complete: true, maxEdges: 6, snapshot: collection) { collection }
+                batches.append(held.map { $0.id + $0.version }.sorted())
+            }
+            print(String(decoding: try JSONEncoder().encode(batches), as: UTF8.self))
         }
     }
 }

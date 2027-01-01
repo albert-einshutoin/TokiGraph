@@ -48,6 +48,23 @@ let impact = try EvidenceQuery.decisionImpact(
 - `snapshot.startId` を起点IDに、`sourceRevision` を判断版・関係・出典を固定する原本版に照合する。起点の版もホストが認可する。読取りの前後で権限世代・起点・範囲・版を再確認し、撤回後の再付与や更新で旧結果を出さない。不可視の判断や関係を送信せず、許可範囲で網羅性が不明なら完全と宣言しない。
 - 入力上限は1,024判断版・4,096参照。`maxEdges`（1〜4,096）は索引化する可視範囲全体の参照数の上限。超過は `limit`。関連する循環、欠落、不可視の参照先、網羅性不足は一律 `uncertain` で、部分回答や不可視IDは返さない。参照なしの完全な起点と区別する。不正ID・可視版の重複・同種の重複参照は `invalid`。
 
+#### 複数の判断を一括で再点検する場合
+
+単一の `decisionImpact` が `uncertain` でも、保留をその起点だけに限定してはいけない。並行した別の枝にある依存先を見落とすため、ホストが対象全体の保留集合を求めるときは次の入口を使う。
+
+```swift
+let held = try EvidenceQuery.decisionRechecks(
+    in: records, invalid: invalidVersions, sourceRevision: graphRevision, complete: isComplete,
+    maxEdges: 1024, snapshot: collection, currentSnapshot: readCurrentCollection)
+```
+
+`collection.startId` は対象全体についてホストが認可したID。原本版・範囲・権限・網羅性・上限の検証と索引を単一照会と共有する。一括判定は失効元ごとの再探索をせず、親を解決する際に依存先にも失効を伝える。結果は次の和集合。
+
+- ホストが指定した `invalid`（最大1,024版）と、その版に直接・間接に依存する判断版。親が存在し失効だけが理由なら、置換先は依存関係がある場合だけ保留する。
+- どちらかの関係で親が欠けている、循環している、あるいはそのために親を確定できない可視の判断版。無関係な判断は含めない。
+
+`invalid` に明示された版は記録がなくてもそのまま保留する。指定されていない欠落・不可視の親IDは追加しない。ホストは認可済みの版だけを指定する。`complete: false`、版・権限変更、上限超過などで照会自体が失敗した場合に空集合を代用しない。保留集合の外でも業務上の再利用条件と承認は別途照合する。
+
 ### 必要資料の網羅性
 
 **組込用に採用**　表紙しか読めない場合でも、閲覧可能範囲を最後まで探索すれば v1 は `complete` を返せる。表紙と追補が必要なら、ホストは照会結果を見る前に両方の `targetId` を確定し、現在の権限で用意した入力で `try EvidenceQuery.covers(input, required: requiredTargetIds)` を呼ぶ。返るのは全件を確認できたかどうかだけ。公開操作と CLI は従来どおり。

@@ -142,22 +142,17 @@ enum EvidenceQuery: ProductKernel {
         }
     }
 
-    // The host supplies one authorized cut of explicit, versioned links. Replacement is
-    // not dependency: retiring an old decision need not invalidate its successor.
-    static func decisionImpact(of origin: DecisionVersion, in records: [DecisionRecord],
-                               sourceRevision: String, complete: Bool, maxEdges: Int,
-                               snapshot: Snapshot, currentSnapshot: () throws -> Snapshot) throws -> DecisionImpact {
-        try snapshot.validate()
-        try origin.validate()
-        try ProductWire.require(ProductWire.identifier(sourceRevision))
-        guard origin.id == snapshot.startId else { throw ProductFailure.denied }
-        guard sourceRevision == snapshot.sourceRevision else { throw ProductFailure.stale }
-        return try snapshot.read(currentSnapshot) {
-            guard complete else { throw ProductFailure.uncertain }
-            try ProductWire.bound(records.count <= 1024 && (1...4096).contains(maxEdges))
-            var newer: [DecisionVersion: [DecisionVersion]] = [:]
-            var dependents: [DecisionVersion: [DecisionVersion]] = [:]
-            var pending: [DecisionVersion: Int] = [:]
+    private struct DecisionIndex {
+        var newer: [DecisionVersion: [DecisionVersion]] = [:]
+        var dependents: [DecisionVersion: [DecisionVersion]] = [:]
+        var pending: [DecisionVersion: Int] = [:]
+        var rechecks: Set<DecisionVersion>
+
+        init(_ records: [DecisionRecord], invalid: Set<DecisionVersion>, maxEdges: Int) throws {
+            try ProductWire.bound(records.count <= 1024 && invalid.count <= 1024 && (1...4096).contains(maxEdges))
+            for key in invalid { try key.validate() }
+            // Keep host-supplied invalid keys even if the corresponding row is absent.
+            rechecks = invalid
             var capacity = 4096
             var budget = maxEdges
             for row in records {
@@ -184,12 +179,18 @@ enum EvidenceQuery: ProductKernel {
             // component elsewhere must not silence a valid branch or select a winner.
             var ready = pending.compactMap { $0.value == 0 ? $0.key : nil }
             while let key = ready.popLast() {
-                for child in (newer[key] ?? []) + (dependents[key] ?? []) {
-                    pending[child, default: 0] -= 1
-                    if pending[child] == 0 { ready.append(child) }
+                // All parents have settled. Expiry propagates only through dependency.
+                for (children, inherit) in [(newer[key], false), (dependents[key], rechecks.contains(key))] {
+                    for child in children ?? [] {
+                        if inherit { rechecks.insert(child) }
+                        pending[child, default: 0] -= 1
+                        if pending[child] == 0 { ready.append(child) }
+                    }
                 }
             }
+        }
 
+        func impact(of origin: DecisionVersion) throws -> DecisionImpact {
             func descendants(_ links: [DecisionVersion: [DecisionVersion]], leavesOnly: Bool) throws -> [DecisionVersion] {
                 var seen: Set<DecisionVersion> = [origin]
                 var stack = [origin]
@@ -204,6 +205,43 @@ enum EvidenceQuery: ProductKernel {
 
             return try DecisionImpact(replacements: descendants(newer, leavesOnly: true),
                                       affected: descendants(dependents, leavesOnly: false))
+        }
+    }
+
+    private static func readDecisions<T>(_ records: [DecisionRecord], origin: DecisionVersion? = nil,
+                                         invalid: Set<DecisionVersion> = [], sourceRevision: String,
+                                         complete: Bool, maxEdges: Int, snapshot: Snapshot,
+                                         currentSnapshot: () throws -> Snapshot,
+                                         answer: (DecisionIndex) throws -> T) throws -> T {
+        try snapshot.validate()
+        try origin?.validate()
+        try ProductWire.require(ProductWire.identifier(sourceRevision))
+        if let origin, origin.id != snapshot.startId { throw ProductFailure.denied }
+        guard sourceRevision == snapshot.sourceRevision else { throw ProductFailure.stale }
+        return try snapshot.read(currentSnapshot) {
+            guard complete else { throw ProductFailure.uncertain }
+            return try answer(DecisionIndex(records, invalid: invalid, maxEdges: maxEdges))
+        }
+    }
+
+    static func decisionImpact(of origin: DecisionVersion, in records: [DecisionRecord],
+                               sourceRevision: String, complete: Bool, maxEdges: Int,
+                               snapshot: Snapshot, currentSnapshot: () throws -> Snapshot) throws -> DecisionImpact {
+        try readDecisions(records, origin: origin, sourceRevision: sourceRevision, complete: complete,
+                          maxEdges: maxEdges, snapshot: snapshot, currentSnapshot: currentSnapshot) {
+            try $0.impact(of: origin)
+        }
+    }
+
+    // startId identifies the authorized collection, not one of its decisions.
+    static func decisionRechecks(in records: [DecisionRecord], invalid: Set<DecisionVersion>,
+                                 sourceRevision: String, complete: Bool, maxEdges: Int,
+                                 snapshot: Snapshot, currentSnapshot: () throws -> Snapshot) throws -> Set<DecisionVersion> {
+        try readDecisions(records, invalid: invalid, sourceRevision: sourceRevision, complete: complete,
+                          maxEdges: maxEdges, snapshot: snapshot, currentSnapshot: currentSnapshot) { index in
+            var result = index.rechecks
+            for (key, count) in index.pending where count > 0 { result.insert(key) }
+            return result
         }
     }
 

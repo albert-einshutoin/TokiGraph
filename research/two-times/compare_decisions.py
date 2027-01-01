@@ -34,6 +34,22 @@ def oracle(edges):
     return [heads, impacted, heads if len(heads) == 1 and heads[0] not in impacted else []]
 
 
+def rechecks(edges):
+    both, uses = nx.DiGraph(), nx.DiGraph()
+    for graph in both, uses:
+        graph.add_nodes_from(range(len(KEYS)))
+    both.add_edges_from((a, b) for a, b, _ in edges)
+    uses.add_edges_from((a, b) for a, b, k in edges if k == 2)
+    unresolved = set()
+    for cycle in nx.simple_cycles(both):
+        unresolved.update(cycle)
+        unresolved.update(nx.descendants(both, cycle[0]))
+    expired = [{n} | nx.descendants(uses, n) for n in uses]
+    for mask in range(1 << len(KEYS)):
+        held = unresolved.union(*(expired[n] for n in uses if mask & (1 << n)))
+        yield sorted(KEYS[n] for n in held)
+
+
 def main(executable, destination):
     dag = list(graphs(list(itertools.combinations(range(4), 2))))
     directed = list(graphs(list(itertools.permutations(range(3), 2))))
@@ -41,14 +57,18 @@ def main(executable, destination):
     data = "".join(json.dumps(edges) + "\n" for edges in batch)
     output = subprocess.run([executable], input=data, text=True, capture_output=True,
                             check=True, timeout=60).stdout.splitlines()
-    results = [json.loads(row) for row in output]
+    results = [json.loads(row) for row in output[::2]]
     expected = [oracle(edges) for edges in batch]
     if results != expected:
         raise SystemExit("Swift and NetworkX disagree")
+    for edges, row in zip(batch, output[1::2], strict=True):
+        if json.loads(row) != list(rechecks(edges)):
+            raise SystemExit(f"recheck sets disagree for {edges}")
 
     # Counterfactual only. Rank even the same records in opposite arrival orders.
     stats = {"networkx": nx.__version__, "acyclic_batch": len(dag), "directed_batch": len(directed),
-             "uncertain": results.count(None), "mismatches": 0, "direct_only_misses": 0}
+             "uncertain": results.count(None), "recheck_cases": len(batch) * (1 << len(KEYS)),
+             "mismatches": 0, "direct_only_misses": 0}
     acyclic = results[:len(dag)]
     for edges, (_, affected, _) in zip(dag, acyclic, strict=True):
         direct = sorted(KEYS[b] for a, b, k in edges if a == 0 and k == 2)
