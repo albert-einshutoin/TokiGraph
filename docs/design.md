@@ -22,9 +22,19 @@
 
 **競合比較**　[E9 の実測](oss-study.md) で NetworkX と SQLite の訪問順・上限を補った比較用実装が各455要求で一致した。全経路の先頭だけを採ると有効451要求中145件で経路差が出る。両OSSは検査用途に採用。6負荷の中央値は両比較用実装の方が小さかったが、そちらは厳格な通信・型検査を省いている。v1 全体の代替としては採用せず、Swift を継続する。
 
-**Suisui への影響**　固定対象の [schema.json](../contracts/v1/schema.json)、[cases.json](../contracts/v1/cases.json)、[ProductWire.swift](../Sources/TokiGraph/ProductWire.swift)、[EvidenceQuery.swift](../Sources/TokiGraph/EvidenceQuery.swift)、[EvidenceQueryContract.swift](../Sources/TokiGraph/EvidenceQueryContract.swift) のうち、E10〜E15 では `EvidenceQuery.swift` だけを変更した。Suisui はカーネルと固定版の照合値を更新し、同じ入力で再検証する。従来の1回照会に新しい変換や依存は不要。分割と来歴照合の利用条件は下記の通り。ホストは引き続き、送信前の現在権限と出典値の選別、同一範囲・版・上限の照合、返却直前の再確認を担う。固定版の受入結果は統合先で別に記録する。
+**Suisui への影響**　固定対象の [schema.json](../contracts/v1/schema.json)、[cases.json](../contracts/v1/cases.json)、[ProductWire.swift](../Sources/TokiGraph/ProductWire.swift)、[EvidenceQuery.swift](../Sources/TokiGraph/EvidenceQuery.swift)、[EvidenceQueryContract.swift](../Sources/TokiGraph/EvidenceQueryContract.swift) のうち、E10〜E16 では `EvidenceQuery.swift` だけを変更した。Suisui はカーネルと固定版の照合値を更新し、同じ入力で再検証する。従来の1回照会に新しい変換や依存は不要。分割と来歴照合の利用条件は下記の通り。ホストは引き続き、送信前の現在権限と出典値の選別、同一範囲・版・上限の照合、返却直前の再確認を担う。固定版の受入結果は統合先で別に記録する。
 
 **検証用の応答境界**　[共通処理](../script/cli_io.py) は適合検査、ベンチマーク、E8 の CLI 検査で使う。要求書込みから応答の LF までを1回5秒に制限し、部分到着で締切を延長しない。LF を除く1 MiB 超過、途中のEOF、余分な出力、入れ子を含む重複キーを拒否する。異常時は直接起動した子を終了・回収する。[回帰試験](../script/test_cli_io.py)を完全検証に含める。5秒は検証側の設定で、ホストの期限や v1 の変更ではない。
+
+### 必要資料の網羅性
+
+**組込用に採用**　表紙しか読めない場合でも、閲覧可能範囲を最後まで探索すれば v1 は `complete` を返せる。表紙と追補が必要なら、ホストは照会結果を見る前に両方の `targetId` を確定し、現在の権限で用意した入力で `try EvidenceQuery.covers(input, required: requiredTargetIds)` を呼ぶ。返るのは全件を確認できたかどうかだけ。公開操作と CLI は従来どおり。
+
+既存の2段照会を1回実行し、出力が `complete` かつ全必須IDが結果に含まれるときだけ `true`。同じ資料への複数経路は1件と数え、別の資料が余分にあってもよい。親と子が両方とも可視で、各辺の有効期間と観測期間にそれぞれ `validAt` と `knownAt` が入ることが必要。撤回、不可視、未観測、経路の欠落、網羅性不足、探索打切りで確認できなければ、理由や不足IDを返さず `false` とする。未着や消滅は断定できない。
+
+`required` は空白を除く印字可能ASCII 1〜256バイトのIDを完全一致で照合する。空配列、重複、不正IDは `invalid`。入力辺と同じ件数上限を設け、1,024件超は `limit`。1照会の出力は最大64経路なので、正当な65〜1,024件の要求は `false`。部分結果は合算しない。不正なグラフは通常の検証で拒否する。
+
+**ホストの責任**　業務・資料の役割・版を取り違えないIDを選び、利用直前に起点、範囲、版、権限を再確認する。異版に同じIDを付けた場合の誤一致や内容の不備は検出できない。受領、業務完了、再送の可否はホストが判断する。[E16 の試験と限界](roadmap.md#e16-必要資料の網羅性)を参照。
 
 ### 履歴の復元と経路の影響
 

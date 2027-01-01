@@ -180,6 +180,91 @@ final class EvidencePairTests: XCTestCase {
                                      maxVisits: 1, query: Q.evaluate), [])
     }
 
+    func testCoversChecksRequiredTargetsInsteadOfPathCount() throws {
+        let required = ["A", "B"]
+        var q = input([edge("p", "R", "T"), edge("a", "T", "A")])
+        XCTAssertFalse(try Q.covers(q, required: required))
+        q.edges += [edge("b", "T", "A"), edge("c", "T", "C"), edge("d", "unrelated", "B")]
+        XCTAssertFalse(try Q.covers(q, required: required))
+        XCTAssertFalse(try Q.covers(q, required: ["T"]))
+        XCTAssertFalse(try Q.covers(q, required: ["ref-a"]))
+        q.edges.append(edge("e", "T", "B"))
+        XCTAssertTrue(try Q.covers(q, required: required.reversed()))
+        q.edges.reverse()
+        XCTAssertTrue(try Q.covers(q, required: ["B"]))
+        XCTAssertFalse(try Q.covers(q, required: ["b"]))
+    }
+
+    func testCoversRequiresCurrentVisibleParentsAndDocumentsAtBothTimes() throws {
+        let required = ["A", "B"]
+        let rows = [edge("p", "R", "T"), edge("a", "T", "A"),
+                    edge("q", "R", "U"), edge("b", "U", "B")]
+        for i in [2, 3] {
+            var q = input(rows)
+            q.edges[i].visible = false
+            XCTAssertFalse(try Q.covers(q, required: required))
+            XCTAssertTrue(try Q.covers(q, required: ["A"]))
+            q.edges.remove(at: i)
+            XCTAssertFalse(try Q.covers(q, required: required))
+
+            for (from, to, instant) in [(\Q.Edge.validFrom, \Q.Edge.validTo, \Q.Input.validAt),
+                                        (\Q.Edge.knownFrom, \Q.Edge.knownTo, \Q.Input.knownAt)] {
+                q = input(rows)
+                q.edges[i][keyPath: from] = cut
+                XCTAssertFalse(try Q.covers(q, required: required))
+                q[keyPath: instant] = cut
+                XCTAssertTrue(try Q.covers(q, required: required))
+
+                q = input(rows)
+                q.edges[i][keyPath: to] = cut
+                XCTAssertTrue(try Q.covers(q, required: required))
+                q[keyPath: instant] = cut
+                XCTAssertFalse(try Q.covers(q, required: required))
+            }
+        }
+    }
+
+    func testCoversRejectsIncompleteSearchEvenWhenThePrefixContainsAllRequirements() throws {
+        let required = ["A", "B"]
+        var q = input([edge("p", "R", "T"), edge("a", "T", "A"), edge("b", "T", "B")])
+        q.limit = 2
+        q.maxEdges = 3
+        XCTAssertTrue(try Q.covers(q, required: required))
+        q.edges.append(edge("z", "T", "extra"))
+        XCTAssertFalse(try Q.covers(q, required: required))
+        q.maxEdges = 4
+        XCTAssertFalse(try Q.covers(q, required: required))
+        q.edges[3].visible = false
+        q.maxEdges = 3
+        XCTAssertTrue(try Q.covers(q, required: required))
+        for status in ["partial", "unknown"] {
+            q.coverage = status
+            XCTAssertFalse(try Q.covers(q, required: required))
+        }
+        q.coverage = "complete"
+        q.maxDepth = 1
+        XCTAssertFalse(try Q.covers(q, required: required))
+    }
+
+    func testCoversValidatesRequirementsAndHistoryBeforeAnswering() throws {
+        var q = input([])
+        for ids in [[], ["A", "A"], [""], ["bad id"], [String(repeating: "x", count: 257)]] {
+            XCTAssertThrowsError(try Q.covers(q, required: ids)) { XCTAssertEqual($0 as? ProductFailure, .invalid) }
+        }
+        let ids = (0..<1025).map { "d\($0)" }
+        XCTAssertThrowsError(try Q.covers(q, required: ids)) { XCTAssertEqual($0 as? ProductFailure, .limit) }
+        q.edges = [edge("p", "R", "T")] + ids.prefix(64).map { edge($0, "T", $0) }
+        XCTAssertTrue(try Q.covers(q, required: Array(ids.prefix(64))))
+        XCTAssertFalse(try Q.covers(q, required: Array(ids.prefix(65))))
+        XCTAssertFalse(try Q.covers(q, required: Array(ids.prefix(1024))))
+        q.coverage = "unknown"
+        q.edges.append(q.edges[0])
+        XCTAssertThrowsError(try Q.covers(q, required: ["absent"])) { XCTAssertEqual($0 as? ProductFailure, .invalid) }
+        q.edges.removeLast()
+        q.knownAt = "bad"
+        XCTAssertThrowsError(try Q.covers(q, required: ["absent"])) { XCTAssertEqual($0 as? ProductFailure, .invalid) }
+    }
+
     func testConformanceInBothPositions() throws {
         struct Fixture: Decodable {
             let name: String
