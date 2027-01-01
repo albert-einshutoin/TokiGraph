@@ -42,6 +42,36 @@ final class DecisionImpactTests: XCTestCase {
         }
     }
 
+    private func permutations<T>(_ values: [T]) -> [[T]] {
+        guard !values.isEmpty else { return [[]] }
+        return values.indices.flatMap { i in
+            let remaining = Array(values[..<i]) + Array(values[(i + 1)...])
+            return permutations(remaining).map { [values[i]] + $0 }
+        }
+    }
+
+    func testRestoredHistoryOrderKeepsForkJoinExpiryAndHiddenParentResults() throws {
+        let fork = [row(a), row(a2, replaces: [a]), row(b, replaces: [a]),
+                    row(c, uses: [a2, a]), row(d, replaces: [b, a2])]
+        let unavailable = [row(a, visible: false), row(a2), row(b, replaces: [a]),
+                           row(c, uses: [b]), row(d, uses: [a, a2])]
+        for rows in permutations(fork) {
+            for flip in [false, true] {
+                let restored = rows.map { row($0.key, replaces: flip ? Array($0.supersedes.reversed()) : $0.supersedes,
+                                              uses: flip ? Array($0.dependsOn.reversed()) : $0.dependsOn,
+                                              visible: $0.visible) }
+                XCTAssertEqual(try impact(restored, budget: 8),
+                               .init(replacements: [d], affected: [c]))
+                XCTAssertEqual(try rechecks(restored, invalid: [a], budget: 8), [a, c])
+            }
+        }
+        for rows in permutations(unavailable) {
+            XCTAssertEqual(try rechecks(rows, budget: 8), [b, c, d])
+            XCTAssertEqual(try rechecks(rows, invalid: [a], budget: 8), [a, b, c, d])
+            rejects(.uncertain, try impact(rows, budget: 8))
+        }
+    }
+
     func testForkKeepsBothHeadsUntilExplicitJoin() throws {
         let fork = [row(a), row(a2, replaces: [a]), row(b, replaces: [a]), row(c, replaces: [a2])]
         let result = try impact(fork)

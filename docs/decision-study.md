@@ -46,6 +46,12 @@ B が A に、C が A と D に、D が C に依存し、E は独立する。単
 
 同じ1,458ケースに4版の失効集合全16通りを掛けた。NetworkX は `simple_cycles` で閉路を列挙し、両関係での閉路からの到達先と、依存関係だけでの失効元からの到達先をそれぞれ元の版を含めて集めた。一方 Swift は入次数を減らしながら失効を伝播させ、最後まで解決されない版も保留する。23,328ケースで集合の差は0件。欠落・不可視・権限変更・予算の境界は別に [Swift 試験](../Tests/TokiGraphTests/DecisionImpactTests.swift)で検査した。
 
+## 保存と再読込の順序
+
+置換の分岐と依存、失効と循環、明示的な合流の3履歴を使い、それぞれ判断版4件の順序24通りと関係4件の順序24通りを組み合わせた。1,728件の合成投影を JSON Lines で一時領域に保存し、独立した2つのプロセスで読み直した。各投影について単一照会と16通りの失効集合を NetworkX と照合し、差は0件。不可視親を含む5判断版の全120順列、参照の順序を反転した分岐と合流も単体試験で照合した。
+
+この検査はプロセスの再生成と試験用データの保存・読込を扱う。Suisui の永続ストアや実端末の再起動を再現した結果ではない。そこではホストが保存した版・権限・網羅性の再確認も必要。
+
 ## 再検査
 
 Swift 6.4.4、Python 3.12、NetworkX 3.7、SQLite 3.50.4、Lean 4.37.1。リポジトリ直下で、[検証用領域](../AGENTS.md#単体の開発と検証)の `verify-tmp run` 内から実行する。`R` は新しい研究結果ディレクトリ。NetworkX と Lean は追加の検証だけで使う。
@@ -57,13 +63,14 @@ swiftc -parse-as-library -j 1 -whole-module-optimization -swift-version 6 \
   Sources/TokiGraph/{ProductWire,EvidenceQuery,EvidenceQueryContract}.swift \
   research/two-times/DecisionProbe.swift -o "$J/decisions"
 python3 -B research/two-times/compare_decisions.py "$J/decisions" "$R/rechecks.json"
+python3 -B research/two-times/check_recovery.py "$J/decisions"
 python3 -B research/shared/check_rules.py
 make ci JOBS=1
 python3 -B research/two-times/compare_oss.py "$J/spm/release/tokigraph" "$R/e9.json"
 python3 -B research/two-times/visits.py "$J/spm/release" "$R"
 ```
 
-単体検証は Swift 51件（初回47件に一括判定4件を追加）、Python 5件、契約10件、通信11件、CLI 2,508要求、配布8項目を通過。[既存の対比較](oss-study.md)も455要求と二時点216組が一致。[Lean の再検査](apply-study.md)は既存の探索規則8定理と破壊例2件であり、今回の判断関係についての証明ではない。
+単体検証は Swift 52件（初回47件に一括判定4件と順序確認1件を追加）、Python 5件、契約10件、通信11件、CLI 2,508要求、配布8項目を通過。[既存の対比較](oss-study.md)も455要求と二時点216組が一致。[Lean の再検査](apply-study.md)は既存の探索規則8定理と破壊例2件であり、今回の判断関係についての証明ではない。
 
 研究記録は `tokigraph-decisions-v-ea2fc79910f94627/results/`。変更前の `path-index.json`、分岐のみの `e18.json`、依存を加味した比較の `e18-dependency.json`、候補出力まで確認した `e18-final.json` を分けて保存した。
 
