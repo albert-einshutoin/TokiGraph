@@ -22,9 +22,22 @@
 
 **競合比較**　[E9 の実測](oss-study.md) で NetworkX と SQLite の訪問順・上限を補った比較用実装が各455要求で一致した。全経路の先頭だけを採ると有効451要求中145件で経路差が出る。両OSSは検査用途に採用。6負荷の中央値は両比較用実装の方が小さかったが、そちらは厳格な通信・型検査を省いている。v1 全体の代替としては採用せず、Swift を継続する。
 
-**Suisui への影響**　固定対象の [schema.json](../contracts/v1/schema.json)、[cases.json](../contracts/v1/cases.json)、[ProductWire.swift](../Sources/TokiGraph/ProductWire.swift)、[EvidenceQuery.swift](../Sources/TokiGraph/EvidenceQuery.swift)、[EvidenceQueryContract.swift](../Sources/TokiGraph/EvidenceQueryContract.swift) のうち、E10〜E18 では `EvidenceQuery.swift` だけを変更した。Suisui はカーネルと固定版の照合値を更新し、同じ入力で再検証する。従来の1回照会に新しい変換や依存は不要。分割と来歴照合の利用条件は下記の通り。ホストは引き続き、送信前の現在権限と出典値の選別、同一範囲・版・上限の照合、返却直前の再確認を担う。固定版の受入結果は統合先で別に記録する。
+**Suisui への影響**　固定対象の [schema.json](../contracts/v1/schema.json)、[cases.json](../contracts/v1/cases.json)、[ProductWire.swift](../Sources/TokiGraph/ProductWire.swift)、[EvidenceQuery.swift](../Sources/TokiGraph/EvidenceQuery.swift)、[EvidenceQueryContract.swift](../Sources/TokiGraph/EvidenceQueryContract.swift) のうち、E10〜E19 では `EvidenceQuery.swift` だけを変更した。Suisui はカーネルと固定版の照合値を更新し、同じ入力で再検証する。従来の1回照会に新しい変換や依存は不要。分割と来歴照合の利用条件は下記の通り。ホストは引き続き、送信前の現在権限と出典値の選別、同一範囲・版・上限の照合、返却直前の再確認を担う。固定版の受入結果は統合先で別に記録する。
 
 **検証用の応答境界**　[共通処理](../script/cli_io.py) は適合検査、ベンチマーク、E8 の CLI 検査で使う。要求書込みから応答の LF までを1回5秒に制限し、部分到着で締切を延長しない。LF を除く1 MiB 超過、途中のEOF、余分な出力、入れ子を含む重複キーを拒否する。異常時は直接起動した子を終了・回収する。[回帰試験](../script/test_cli_io.py)を完全検証に含める。5秒は検証側の設定で、ホストの期限や v1 の変更ではない。
+
+### 成果物と根拠の検証
+
+**P0 と P1**　成果物の内容、依頼の必須条件、正本の判定や承認はホストと評価側の責任。TokiGraph は、成果物と入力の版、依存、実行順、認可された案件・起点・範囲の照合を担う。互いに一致する来歴2件でも、同じ別案件の記録を2回渡すと従来の2引数版では判別できない。ホストは認可済みの基準を独立に取得し、次の組込用入口を使う。
+
+```swift
+try EvidenceQuery.verifyProvenance(recorded, current: current,
+                                   snapshot: authorized, currentSnapshot: readCurrentSnapshot)
+```
+
+両来歴を基準の仕事・範囲・起点・権限世代・版に照合し、既存の入力版・成果物版・並行作業の完了順を再検査する。読取直前と結果返却直前に現在の認可を再確認し、処理中の撤回でも結果を渡さない。別案件・権限違いは `denied`、版の違いは `stale`、欠落は `uncertain`、認可元が読めない場合はそのエラー。元の入口と v1 の通信は維持する。ホストは各版と出典が対象案件に属し、必要な入力がすべて含まれることを独立に保証する。版を偽って同じIDを使い回した場合の内容の誤りは検出できない。
+
+**P0〜P2の採否**　[調査と検証](roadmap.md#e19成果物と根拠の評価)に基づき、項目別率と必須条件の全合格、評価版固定、開発・最終評価の分離、失敗と成功の再現を評価側で採用する。欠落や権限の失敗は合格として扱わない。モデル固定・変更ごとの比較・品質、費用、時間、本人の介入は評価側で記録し、未測定を0にしない。業種候補の生成、モデル選択、運用監視、採否・巻戻しはホストの担当とし、自動承認や本番自己書換えは採用しない。グラフ一致だけを成果物の正しさや業務の完結とみなさない。
 
 ### 判断の置換と失効の影響
 

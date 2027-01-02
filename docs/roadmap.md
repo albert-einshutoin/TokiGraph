@@ -13,6 +13,25 @@
 | 固定長の探索 | **自己結合を基準に採用**。[R01・R02](references.md#r01-sqlite)、[R11](references.md#r11-sqlite-with)、[E3](references.md#e3-sqlite)。64辺・手動索引ありの p95 は自己結合153.08 μs、再帰287.33 μs。小規模・メモリDBのみ | 再帰CTEは可変長で再評価。[R04 Oxigraph](references.md#r04-oxigraph) は変換費を含めて比較するまで保留 |
 | 記憶・検索 | **Graphiti と Zep の時間管理は限定採用**。[R03](references.md#r03-graphiti)、[R06](references.md#r06-zep)、[C1〜C3](references.md#商用製品と障害)。候補の順位は網羅性を保証しない。個別の未着判定に [R05](references.md#r05-graphrag)・[R08](references.md#r08-from-local-to-global) の大域要約は不採用 | 確定辺を使う探索と文書からの抽出を分離。[R07](references.md#r07-longmemeval)・[N1〜N3](references.md#新しい研究) の更新、保留、本人の根拠回収を別集計する |
 
+## E19成果物と根拠の評価
+
+**採否と根拠**　[対象と認可を固定した来歴検証](design.md#成果物と根拠の検証)を組込用に追加。従来の互いの一致だけでは、起点・仕事・範囲・原本版が異なる来歴を両方に渡した4反例すべてが通る。新入口では前者3件を `denied`、版違いを `stale` として拒否。根拠の欠落、版の更新、権限撤回、照会不能と正常例も[単体試験](../Tests/TokiGraphTests/ProvenanceTests.swift)で確認する。取込対象は `EvidenceQuery.swift` のみ。
+
+| 資料 | 調査結果と担当範囲での判断 |
+| --- | --- |
+| [Hugging Face 実験](https://huggingface.co/spaces/joelniklaus/harness-optimization) | 固定モデル、24件の開発評価、保持された評価で手順を比較。開発履歴・比較条件の記録を採用。成果物の採点は担当外。公表の改善を本製品の実測としない。 |
+| [MGH](https://alexzhang13.github.io/blog/2026/mgh/) | モデルを使う手順や分解が性能を制約するという仮説。根拠のつながりを保つ照会は採用。業種固有の分解やモデル学習はホスト側の課題。 |
+| [Meta-Harness 論文](https://arxiv.org/abs/2603.28052) | 実行履歴と候補を用いた手順探索。失敗と成功の記録、モデル・評価版固定、別の最終評価を採用。自動自己書換えは見送る。 |
+| [Meta-Harness 実験ページ](https://yoonholee.com/meta-harness/) | デモの19課題と全89課題、最終結果の別実行を区別。小標本の探索結果を本番性能として扱わない。 |
+| [Harvey LAB](https://www.harvey.ai/blog/introducing-harveys-legal-agent-benchmark) | 成果物ごとの二値項目と全項目合格。グラフ照合も必須条件として独立に評価。業務内容の正解や最終採点はホストと評価側に残す。 |
+| [LAB-AA](https://artificialanalysis.ai/evaluations/harvey-lab-aa) | 全項目合格と項目別率に加え、重大な事実誤認で合格を抑止。案件・権限・根拠不足は独立の失敗として記録し、無観測を成功にしない。 |
+| [Harvey LAB OSS](https://github.com/harveyai/harvey-labs) | 評価環境・採点実装を公開。判定方法と固定版を保存する方針を採用。LLM採点や実案件を本製品で実行していない。 |
+| [Stirrup](https://github.com/ArtificialAnalysis/Stirrup) | 道具実行、隔離、複数モデルの接続を提供。実行環境とモデル選択はホストの責務。グラフの本体依存にしない。 |
+
+**再現**　`swift test -j 1 --filter ProvenanceTests` で6試験、`make ci JOBS=1` で全54 Swift試験、Python 5試験、契約10例と通信11検査を確認。反例4件は同じ入力と期待判定で旧入口と新入口を比較している。合成入力のためモデルや実務の評価ではない。研究記録 `tokigraph-provenance-v-a3b9b88ff9714ccd/results/` に変更前の反例、試験ログ、照合用ハッシュを保存。別環境では新しい検証領域に結果を保存する。
+
+**合格・撤回条件**　P0 はすべての必須根拠を同一版・認可範囲で検証し、欠落・別案件・無権限・重大な誤認を成功にしない。P1 は同一モデル、入力、評価版で旧新を再評価し、成功例も回帰確認。品質と所要時間、費用、本人介入はそれぞれ測り、未測定を明示する。P2 の業種候補、分解、モデルと手順の探索、運用追跡、採否・巻戻し判断はホストの評価で比較し、自動承認・本番自己書換え・基準緩和は行わない。誤許可や根拠欠落の誤合格があれば利用を停止し、正本と認可を再確認する。実務の適合率や成果物評価は未測定。
+
 ## E18 判断の置換と失効の影響
 
 2027-01-02、[Cookout と Skills PR #1622 の調査・合成比較・再現手順](decision-study.md)から[組込用の判断履歴照会](design.md#判断の置換と失効の影響)を実装。取込対象の変更は `EvidenceQuery.swift` のみ。公開 v1、Wire、適合例に変更なし。

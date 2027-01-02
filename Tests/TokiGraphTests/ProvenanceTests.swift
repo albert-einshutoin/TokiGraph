@@ -9,8 +9,9 @@ final class ProvenanceTests: XCTestCase {
 
     private func record(_ inputs: [Version], start: Int = 6, finish: Int = 7,
                         lineage: String = "run", root: String = "R", access: String = "grant1",
-                        report: String = "v1", verifier: String = "verify") -> Q.Provenance {
-        let snapshot = Q.Snapshot(scopeRef: "s", workId: "w", revision: "r", sourceRevision: "src",
+                        report: String = "v1", verifier: String = "verify",
+                        scope: String = "s", work: String = "w", source: String = "src") -> Q.Provenance {
+        let snapshot = Q.Snapshot(scopeRef: scope, workId: work, revision: "r", sourceRevision: source,
                                   accessRevision: access, startId: root)
         return Q.Provenance(snapshot: snapshot, lineageId: lineage, inputs: inputs, startedOrder: start,
                             report: Version(artifactId: "report", versionId: report,
@@ -65,6 +66,49 @@ final class ProvenanceTests: XCTestCase {
         rejects(record([a, corrected], start: 6, finish: 11, access: "grant3",
                        report: "v2", verifier: "recheck"), fresh, .stale)
         try Q.verifyProvenance(fresh, current: fresh)
+    }
+
+    func testAuthorizedSnapshotRejectsMatchingForeignWorkAndChecksAuthorityOnReturn() throws {
+        let valid = record([a, b])
+        try Q.verifyProvenance(valid, current: valid, snapshot: valid.snapshot) { valid.snapshot }
+        let foreign = [record([a, b], root: "other"), record([a, b], work: "other"),
+                       record([a, b], scope: "other"), record([a, b], source: "other")]
+        for (index, wrong) in foreign.enumerated() {
+            // Pairwise comparison alone cannot bind two matching records to the requested work.
+            try Q.verifyProvenance(wrong, current: wrong)
+            XCTAssertThrowsError(try Q.verifyProvenance(wrong, current: wrong, snapshot: valid.snapshot) {
+                valid.snapshot
+            }) { XCTAssertEqual($0 as? ProductFailure, index == 3 ? .stale : .denied) }
+        }
+        for readsBeforeChange in [1, 2] {
+            var reads = 0
+            XCTAssertThrowsError(try Q.verifyProvenance(valid, current: valid, snapshot: valid.snapshot) {
+                reads += 1
+                return reads == readsBeforeChange ? self.record([self.a], access: "regranted").snapshot : valid.snapshot
+            }) { XCTAssertEqual($0 as? ProductFailure, .denied) }
+            XCTAssertEqual(reads, readsBeforeChange)
+        }
+        var reads = 0
+        XCTAssertThrowsError(try Q.verifyProvenance(nil, current: valid, snapshot: valid.snapshot) {
+            reads += 1
+            return reads == 1 ? valid.snapshot : self.record([self.a], access: "regranted").snapshot
+        }) { XCTAssertEqual($0 as? ProductFailure, .denied) }
+        XCTAssertEqual(reads, 2)
+    }
+
+    func testAuthorizedProvenanceRequiresEveryCurrentInputAndVersion() throws {
+        let original = record([a, b])
+        for current in [record([a]), record([a, b], report: "new"), record([a, b], start: 7, finish: 8)] {
+            XCTAssertThrowsError(try Q.verifyProvenance(original, current: current, snapshot: original.snapshot) {
+                original.snapshot
+            }) { XCTAssertEqual($0 as? ProductFailure, .stale) }
+        }
+        XCTAssertThrowsError(try Q.verifyProvenance(original, current: nil, snapshot: original.snapshot) {
+            original.snapshot
+        }) { XCTAssertEqual($0 as? ProductFailure, .uncertain) }
+        XCTAssertThrowsError(try Q.verifyProvenance(original, current: original, snapshot: original.snapshot) {
+            throw ProductFailure.unavailable
+        }) { XCTAssertEqual($0 as? ProductFailure, .unavailable) }
     }
 
     func testIncompleteMalformedAndUnboundedEvidenceCannotQualify() throws {
