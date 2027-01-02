@@ -6,8 +6,15 @@
 
 | 資料 | 確認範囲と判断 |
 | --- | --- |
-| [講演動画](https://youtu.be/hUCn9ZnXujQ)、[講演録](https://ai.engineer/talks/hUCn9ZnXujQ-build-coding-agent-harness-from-empty-loop)、[講師の実装解説](https://tej.as/blog/how-to-build-a-coding-agent-harness) | 動画本体は取得できず、公開講演録と講師の文章を確認。道具、文脈、予算と承認を組み合わせる。グラフは既存の上限と権限照合を保ち、道具実行や承認はホストに残す。 |
-| [Ui3NfHhkhZI](https://youtu.be/Ui3NfHhkhZI)、[NdrSPm6NCdk](https://youtu.be/NdrSPm6NCdk)、[BwXremQ-i6I](https://youtu.be/BwXremQ-i6I)、[oWVmQDqZ7tw](https://youtu.be/oWVmQDqZ7tw)、[iZX6d0OdZys](https://youtu.be/iZX6d0OdZys)、[Ons1Fv3IE4U](https://youtu.be/Ons1Fv3IE4U)、[ZVPlLaehjLk](https://youtu.be/ZVPlLaehjLk) | 各動画本体と公式講演録をこの環境で取得できず、内容に基づく採否は保留。後から一次資料を読めた時に照合する。 |
+| [講演動画](https://youtu.be/hUCn9ZnXujQ)、[講演録](https://ai.engineer/talks/hUCn9ZnXujQ-build-coding-agent-harness-from-empty-loop)、[講師の実装解説](https://tej.as/blog/how-to-build-a-coding-agent-harness) | 公開講演録と講師の文章を確認。26:26は予算・権限、42:19は工程、45:50はローカルモデル。グラフの上限と権限照合を維持し、道具実行・承認・モデルはホストに残す。 |
+| [Ui3NfHhkhZI](https://youtu.be/Ui3NfHhkhZI) | 02:31の段階読込、04:07の別文脈の委任、10:08〜12:00の組合せ比較。必要な経路の抽出を採用。スキル読込と委任はホストが担当する。 |
+| [NdrSPm6NCdk](https://youtu.be/NdrSPm6NCdk) | 18:30の採点器の偏りと21:11の人との校正。自動判定と人の判定を分け、照合不能を欠測にする方針を採用。人による校正や採点は評価側が担当する。 |
+| [BwXremQ-i6I](https://youtu.be/BwXremQ-i6I) | 04:35〜07:32の誤情報・注意分散・ツール混同・矛盾。時点、出典、可視性と網羅性の検査を採用。出典があるだけで内容が真とは判定しない。 |
+| [oWVmQDqZ7tw](https://youtu.be/oWVmQDqZ7tw) | 28:51の重大反例保持、1:00:04の経路評価。権限撤回と出典欠落の反例を回帰試験に維持。実操作の経路評価はホスト・評価側が担当する。 |
+| [iZX6d0OdZys](https://youtu.be/iZX6d0OdZys) | 03:56のツール実行記録。グラフの出典・経路を返すが、実際の実行記録の保存と評価はホストの責任。 |
+| [Ons1Fv3IE4U](https://youtu.be/Ons1Fv3IE4U)、[ZVPlLaehjLk](https://youtu.be/ZVPlLaehjLk) | MCPと業務連携、フレームワーク選定。言語非依存の既存契約とホスト境界を維持し、MCPやフレームワークの本体依存は見送る。 |
+
+動画本体は全8本ともこの環境で取得できなかった。追加の章立ては親担当が照合した公式概要からの引継ぎであり、全編視聴や音声の直接確認を意味しない。ここでの採否は概要と既存の単体試験に基づき、動画の効果は未実測。全編や実運用データを確認できた際に再評価する。
 
 ## 研究・実験
 
@@ -19,7 +26,7 @@
 | [計画遵守](https://arxiv.org/abs/2604.12147) | v3 は21,120のプログラミング軌跡を分析。出力の正しさと経路を別評価する方針の参考。グラフ経路から実行順の遵守を推定しない。 |
 | [異種データの文脈取得](https://d3ccyth396mz21.cloudfront.net/publications/efficient-context-retrieval-for-data-centric-agents-over-heterogeneous-sources) | IBM公開の別配信先にある概要を確認。100件の質問で属性補強や候補選別を比較した研究。版と出典の明示を採用し、意味検索・LLM再順位付けはホストの候補生成側に残す。原URLは取得不可。 |
 | [MAP](https://proceedings.mlr.press/v306/pan26a.html) | 20事例の聞取りと86人の調査。運用上の時間・費用・品質を別測定する。報告値をTokiGraphの運用実績としない。 |
-| [ITBench](https://research.ibm.com/blog/it-agent-benchmark)、[AssetOps](https://research.ibm.com/blog/asset-ops-benchmark) | ITBenchの記事は実務課題での比較を提案。AssetOpsの指定URLは取得不可。両ベンチの実行や性能比較は未実施。 |
+| [ITBench記事](https://research.ibm.com/blog/it-agent-benchmark)、[ITBench論文](https://arxiv.org/abs/2502.05352)、[AssetOps記事](https://research.ibm.com/blog/asset-ops-benchmark)、[AssetOpsBench論文](https://arxiv.org/abs/2506.03828) | ITBench論文v1はSRE・セキュリティ・費用管理の94シナリオ、AssetOpsBench論文v4は140件超の質問と模擬IoT環境を提示。領域別の経路・根拠を評価する方針を採用し、データと実行環境はホスト・評価側が担う。AssetOps記事本体は取得できず、両ベンチの実行やTokiGraphの性能比較は未実施。 |
 
 ## 運用資料
 
