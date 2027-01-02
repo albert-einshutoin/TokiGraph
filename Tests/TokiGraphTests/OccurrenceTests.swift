@@ -46,6 +46,41 @@ final class OccurrenceTests: XCTestCase {
         XCTAssertEqual(try group(q, ["a": first]).count, 1)
     }
 
+    func testRevocationOverridesTraversalAndAssignmentFailures() {
+        let valid = ["a": first, "b": first, "c": next]
+        let bad = Q.Occurrence(causeId: "", versionId: "1", occurrenceId: "a")
+        var partial = input()
+        partial.limit = 1
+        for (q, ids) in [(partial, valid), (input(), [:]), (input(), ["a": bad, "b": first, "c": next])] {
+            var reads = 0
+            XCTAssertThrowsError(try Q.occurrences(q, byDocumentEdge: ids, snapshot: snapshot()) {
+                reads += 1
+                return self.snapshot(reads == 1 ? "g1" : "revoked")
+            }) { XCTAssertEqual($0 as? ProductFailure, .denied) }
+            XCTAssertEqual(reads, 2)
+        }
+    }
+
+    func testContextUsesOnlyActiveVisiblePathsInsteadOfAllSuppliedEdges() throws {
+        var q = input()
+        q.edges[2].knownFrom = cut
+        q.edges[3].visible = false
+        q.edges.append(Q.Edge(id: "x", source: "elsewhere", target: "doc", relation: "document",
+                              evidenceRef: "unrelated", visible: true, validFrom: start, knownFrom: start))
+        q.edges.append(Q.Edge(id: "y", source: "R", target: "private", relation: "thread",
+                              evidenceRef: "hidden-parent", visible: false, validFrom: start, knownFrom: start))
+        q.edges.append(Q.Edge(id: "z", source: "private", target: "doc", relation: "document",
+                              evidenceRef: "hidden-doc", visible: true, validFrom: start, knownFrom: start))
+        q.maxEdges = 7
+        let output = try Q.evaluate(q)
+        XCTAssertEqual(q.edges.count, 7)
+        XCTAssertEqual(output.coverage, "complete")
+        XCTAssertEqual(output.bindings.count, 1)
+        XCTAssertEqual(output.bindings[0].edgeIds, ["p", "a"])
+        XCTAssertEqual(output.bindings[0].evidenceRefs, ["thread", "ref-a"])
+        XCTAssertEqual(Set(output.bindings.flatMap(\.edgeIds)), ["p", "a"])
+    }
+
     func testIdenticalOccurrenceNamesInOtherCausesOrVersionsStaySeparate() throws {
         let v2 = Q.Occurrence(causeId: "c", versionId: "2", occurrenceId: "a")
         let other = Q.Occurrence(causeId: "d", versionId: "1", occurrenceId: "a")

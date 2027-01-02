@@ -22,9 +22,17 @@
 
 **競合比較**　[E9 の実測](oss-study.md) で NetworkX と SQLite の訪問順・上限を補った比較用実装が各455要求で一致した。全経路の先頭だけを採ると有効451要求中145件で経路差が出る。両OSSは検査用途に採用。6負荷の中央値は両比較用実装の方が小さかったが、そちらは厳格な通信・型検査を省いている。v1 全体の代替としては採用せず、Swift を継続する。
 
-**Suisui への影響**　固定対象の [schema.json](../contracts/v1/schema.json)、[cases.json](../contracts/v1/cases.json)、[ProductWire.swift](../Sources/TokiGraph/ProductWire.swift)、[EvidenceQuery.swift](../Sources/TokiGraph/EvidenceQuery.swift)、[EvidenceQueryContract.swift](../Sources/TokiGraph/EvidenceQueryContract.swift) のうち、E10〜E19 では `EvidenceQuery.swift` だけを変更した。Suisui はカーネルと固定版の照合値を更新し、同じ入力で再検証する。従来の1回照会に新しい変換や依存は不要。分割と来歴照合の利用条件は下記の通り。ホストは引き続き、送信前の現在権限と出典値の選別、同一範囲・版・上限の照合、返却直前の再確認を担う。固定版の受入結果は統合先で別に記録する。
+**Suisui への影響**　固定対象の [schema.json](../contracts/v1/schema.json)、[cases.json](../contracts/v1/cases.json)、[ProductWire.swift](../Sources/TokiGraph/ProductWire.swift)、[EvidenceQuery.swift](../Sources/TokiGraph/EvidenceQuery.swift)、[EvidenceQueryContract.swift](../Sources/TokiGraph/EvidenceQueryContract.swift) のうち、E10〜E20 では `EvidenceQuery.swift` だけを変更した。Suisui はカーネルと固定版の照合値を更新し、同じ入力で再検証する。従来の1回照会に新しい変換や依存は不要。分割と来歴照合の利用条件は下記の通り。ホストは引き続き、送信前の現在権限と出典値の選別、同一範囲・版・上限の照合、返却直前の再確認を担う。固定版の受入結果は統合先で別に記録する。
 
 **検証用の応答境界**　[共通処理](../script/cli_io.py) は適合検査、ベンチマーク、E8 の CLI 検査で使う。要求書込みから応答の LF までを1回5秒に制限し、部分到着で締切を延長しない。LF を除く1 MiB 超過、途中のEOF、余分な出力、入れ子を含む重複キーを拒否する。異常時は直接起動した子を終了・回収する。[回帰試験](../script/test_cli_io.py)を完全検証に含める。5秒は検証側の設定で、ホストの期限や v1 の変更ではない。
+
+### 出典・権限と必要な文脈
+
+**P0 採用**　[資料調査と反例](ibm-study.md)に基づき、出典集約 `occurrences` の探索中に権限が撤回された場合は、探索が失敗したときも結果返却前に現在権限を再確認する。スナップショットと一致しなければ失効・アクセス変更を返し、旧版の探索結果や失敗理由を返さない。探索規則、出典の割当、v1は変えない。
+
+**P1 採用範囲**　時刻・根拠・許可を満たす経路の抽出はTokiGraph、何が業務に必要かの選定と候補生成はホストが担う。不可視の辺はホストが事前に除き、正確な網羅性を宣言する。必要な文脈が不明な場合に無差別な候補を完全な根拠とみなさない。
+
+**P2 比較と条件**　経路・出典の正しさ、取得数、打切り、権限と範囲を同時に比較する。合成例では7辺から現在可視の根拠2辺を抽出。意味検索の精度、トークン、実業務の費用対効果は未測定。[受入・撤回条件](roadmap.md#e20-出典権限と必要な文脈)を満たすまでは順位だけの選択で完全性を主張しない。
 
 ### 成果物と根拠の検証
 
